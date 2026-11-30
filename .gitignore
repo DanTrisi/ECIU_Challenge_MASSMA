@@ -1,0 +1,4 @@
+CLAUDE.md
+*.bag
+__pycache__/
+.venv/
