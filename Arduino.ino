@@ -13,8 +13,12 @@
   ADC reference: external 3.3V on AREF (wire Arduino 3.3V -> AREF).
   Upload this sketch BEFORE connecting the AREF wire.
 
+  Output is read on the Raspberry Pi by the MADS arduino.plugin (115200 baud).
+  The time field is called "millis", not "timestamp": MADS adds its own
+  "timestamp" only if the message does not already have one.
+
   Required library: ArduinoJson (Benoit Blanchon), v6 or v7.
-  Serial monitor: 9600 baud.
+  Serial monitor: 115200 baud.
 */
 
 #include <ArduinoJson.h>
@@ -30,7 +34,7 @@ void setup()
   analogReference(EXTERNAL); // Use the 3.3V on AREF: must run before any analogRead()
   analogRead(sensorPin);     // Discard the first reading after changing the reference
 
-  Serial.begin(9600); // Initialize serial communication
+  Serial.begin(115200); // Initialize serial communication (same baudrate as arduino.plugin)
 }
 
 void loop()
@@ -42,7 +46,7 @@ void loop()
 
   // Create a JSON object
   StaticJsonDocument<200> jsonDoc;
-  jsonDoc["timestamp"] = timestamp;
+  jsonDoc["millis"] = timestamp; // not "timestamp": that key is reserved for the MADS timestamp
   jsonDoc["sensorValue"] = sensorValue;
   jsonDoc["voltage"] = voltage;
   jsonDoc["current"] = current;

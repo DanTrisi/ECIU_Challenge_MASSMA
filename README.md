@@ -1,20 +1,29 @@
-# SCT013_ACCurrent – Current measurement with JSON output
+# Arduino – AC current measurement with JSON output
 
 The Arduino measures AC current with a **YHDC SCT013-020** current transformer
 (20 A / 1 V, class 1) plugged into a MikroElektronika **AC Current click**
 powered at **3.3 V**. We take only the click's **analog output (AN pin)** and do
-the ADC on the Arduino. Every 100 ms it sends a JSON line over serial such as:
+the ADC on the Arduino. Every 100 ms it sends a JSON line over serial
+(**115200 baud**) such as:
 
 ```
-{"timestamp":1234,"sensorValue":293,"voltage":0.944,"current":9.99}
+{"millis":1234,"sensorValue":293,"voltage":0.944,"current":9.99}
 ```
 
 | Field         | Meaning                              |
 |---------------|--------------------------------------|
-| `timestamp`   | Milliseconds since the board started |
+| `millis`      | Milliseconds since the board started |
 | `sensorValue` | Raw ADC reading (0–1023)             |
 | `voltage`     | Voltage on the AN pin (V)            |
 | `current`     | Measured current (A RMS)             |
+
+In the project, the Arduino is connected by USB to the Raspberry Pi, where the
+MADS `arduino.plugin` reads these lines and publishes them on the topic
+`ac_current` (see the `RASP` repository).
+
+> The time field is called `millis` on purpose: MADS adds its own `timestamp`
+> (`{"$date": …}`) to every message **only if the message does not already
+> have a `timestamp` key**. A `timestamp` from the Arduino would hide it.
 
 ## How it works
 
@@ -83,9 +92,11 @@ cable the two currents cancel out and you read 0 A.
 
 ## Setup
 1. Install **ArduinoJson** (Arduino IDE: *Tools → Manage Libraries*).
-2. Open `SCT013_ACCurrent/SCT013_ACCurrent.ino`, board **Arduino Uno**, upload.
+2. Open `Arduino/Arduino.ino` (the sketch file must have the same name as its
+   folder), board **Arduino Uno**, upload.
 3. **Only after uploading**, connect the 3.3V → AREF wire (see below).
-4. *Tools → Serial Monitor*, **9600 baud**.
+4. *Tools → Serial Monitor*, **115200 baud** (close it before the Raspberry Pi
+   or MADS opens the port: only one program at a time can use it).
 
 ## Notes
 - **AREF safety:** connect 3.3 V to AREF only while a sketch with
