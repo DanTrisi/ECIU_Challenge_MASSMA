@@ -15,9 +15,12 @@ sample over serial (**115200 baud**):
 | `millis`  | time of the sample, ms since the board started         |
 | `current` | measured current (A RMS), 3 decimals (1 mA)            |
 
-**Timing.** Samples are scheduled on `micros()` with `next += 10000 µs`, so the
-average rate is exactly 100 Hz (to the accuracy of the Uno's 16 MHz resonator,
-±0.5 %) and the time spent reading and printing does not accumulate. Each line
+**Timing.** Each `loop()` takes `micros()` at the start, reads the ADC and
+prints the line, then waits with `delayMicroseconds()` for the rest of the
+10 ms period (`periodUs = 10000`). The rate is therefore ~100 Hz: the few µs
+not counted in each loop accumulate slowly, which is acceptable here (plus the
+±0.5 % accuracy of the Uno's 16 MHz resonator). `millis` is the time of each
+sample, so the real interval between samples is always known. Each line
 is ~35 bytes: 3.5 kB/s, about 30 % of the 115200 baud link, and it fits the
 64-byte serial transmit buffer, so printing never blocks the loop.
 

@@ -6,10 +6,10 @@
 
     {"millis":123450,"current":1.234}
 
-  Timing: samples are scheduled on micros() every 10 000 us (next += period),
-  so the average rate is exactly 100 Hz (within the 16 MHz resonator's
-  accuracy) and the time spent reading/sending does not accumulate.
-  "millis" is the time of the sample, taken right before analogRead().
+  Timing: each loop measures how long reading/sending took with micros() and
+  waits for the rest of the 10 ms period, so the rate is ~100 Hz (small errors
+  accumulate over time, which is fine here). "millis" is the time of the
+  sample, taken right before analogRead().
 
   Serial load: ~35 bytes per line x 100 Hz = 3.5 kB/s, ~30% of 115200 baud.
   Each line fits the 64-byte serial TX buffer, so printing does not block.
@@ -36,26 +36,19 @@
 const int sensorPin = A0;              // Analog pin connected to the AN pin of the AC Current click
 const float voltageRef = 3.3;          // Reference voltage (3.3V on AREF; measure it and put the real value)
 const int resolution = 1024;           // ADC resolution
-const float sensitivity = 0.081818;    // AN volts per amp (calibrated value; theory 0.0945)
-const unsigned long periodUs = 10000;  // sampling period: 10 ms = 100 Hz
-
-unsigned long nextSampleUs = 0;        // time of the next sample (micros)
+const float sensitivity = 0.081818;    // AN volts per amp (calibrated value)
+const unsigned long periodUs = 10000;  // [microsecons]; sampling period: 10 ms = 100 Hz
 
 void setup()
 {
   analogReference(EXTERNAL); // Use the 3.3V on AREF: must run before any analogRead()
   analogRead(sensorPin);     // Discard the first reading after changing the reference
-
-  Serial.begin(115200); // Initialize serial communication (same baudrate as arduino.plugin)
-  nextSampleUs = micros();
+  Serial.begin(115200); // Initialize serial communication (same baudrate as MADS arduino.plugin)
 }
 
 void loop()
 {
-  // Wait for the next sampling instant (unsigned difference: safe on micros() overflow)
-  if ((long)(micros() - nextSampleUs) < 0)
-    return;
-  nextSampleUs += periodUs;
+  unsigned long start = micros();                                 // Start of this loop
 
   unsigned long t = millis();                                     // Time of this sample [ms]
   int sensorValue = analogRead(sensorPin);                        // Read the raw value
@@ -70,4 +63,9 @@ void loop()
   // Serialize straight to the serial port, one line per sample
   serializeJson(jsonDoc, Serial);
   Serial.println();
+
+  // Wait for the rest of the period: loop period = 10 ms 
+  unsigned long elapsed = micros() - start;
+  if (elapsed < periodUs)
+    delayMicroseconds(periodUs - elapsed);
 }
