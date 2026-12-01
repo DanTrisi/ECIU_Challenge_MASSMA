@@ -18,12 +18,13 @@ Arduino ──USB──► Raspberry Pi                      ──Ethernet─�
 ```
 
 ## Message on `ac_current`
-The Arduino sends `{"millis":…, "sensorValue":…, "voltage":…, "current":…}`;
-MADS adds `timestamp` (`{"$date": "…"}`, Raspberry Pi clock), `timecode`,
-`hostname`. Example:
+The Arduino sends `{"millis":…, "current":…}` at **100 Hz**; the source
+publishes one message per line, so `ac_current` also runs at 100 Hz. MADS adds
+`timestamp` (`{"$date": "…"}`, Raspberry Pi clock), `timecode`, `hostname`,
+`agent_id`. Example:
 
 ```json
-{"millis": 1234, "sensorValue": 293, "voltage": 0.944, "current": 9.99,
+{"millis": 123450, "current": 1.234, "agent_id": "",
  "hostname": "mads-pi-gr3", "timecode": 53512.6,
  "timestamp": {"$date": "2026-12-01T10:51:52.634+0100"}}
 ```
