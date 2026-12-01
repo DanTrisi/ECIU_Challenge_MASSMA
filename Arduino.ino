@@ -36,7 +36,7 @@
 const int sensorPin = A0;              // Analog pin connected to the AN pin of the AC Current click
 const float voltageRef = 3.3;          // Reference voltage (3.3V on AREF; measure it and put the real value)
 const int resolution = 1024;           // ADC resolution
-const float sensitivity = 0.081818;    // AN volts per amp (calibrated value)
+const float sensitivity = 0.04651;    // AN volts per amp (calibrated value)
 const unsigned long periodUs = 10000;  // [microsecons]; sampling period: 10 ms = 100 Hz
 
 void setup()
@@ -59,6 +59,7 @@ void loop()
   StaticJsonDocument<64> jsonDoc;
   jsonDoc["millis"] = t;          // not "timestamp": that key is reserved for the MADS timestamp
   jsonDoc["current"] = serialized(String(current, 3)); // 3 decimals = 1 mA, keeps the line short
+  jsonDoc["voltage"] = serialized(String(voltage, 6));
 
   // Serialize straight to the serial port, one line per sample
   serializeJson(jsonDoc, Serial);
