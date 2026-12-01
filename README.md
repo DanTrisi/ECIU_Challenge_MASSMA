@@ -3,19 +3,23 @@
 The Arduino measures AC current with a **YHDC SCT013-020** current transformer
 (20 A / 1 V, class 1) plugged into a MikroElektronika **AC Current click**
 powered at **3.3 V**. We take only the click's **analog output (AN pin)** and do
-the ADC on the Arduino. Every 100 ms it sends a JSON line over serial
-(**115200 baud**) such as:
+the ADC on the Arduino. It samples at **100 Hz** and sends one JSON line per
+sample over serial (**115200 baud**):
 
 ```
-{"millis":1234,"sensorValue":293,"voltage":0.944,"current":9.99}
+{"millis":123450,"current":1.234}
 ```
 
-| Field         | Meaning                              |
-|---------------|--------------------------------------|
-| `millis`      | Milliseconds since the board started |
-| `sensorValue` | Raw ADC reading (0–1023)             |
-| `voltage`     | Voltage on the AN pin (V)            |
-| `current`     | Measured current (A RMS)             |
+| Field     | Meaning                                                |
+|-----------|--------------------------------------------------------|
+| `millis`  | time of the sample, ms since the board started         |
+| `current` | measured current (A RMS), 3 decimals (1 mA)            |
+
+**Timing.** Samples are scheduled on `micros()` with `next += 10000 µs`, so the
+average rate is exactly 100 Hz (to the accuracy of the Uno's 16 MHz resonator,
+±0.5 %) and the time spent reading and printing does not accumulate. Each line
+is ~35 bytes: 3.5 kB/s, about 30 % of the 115200 baud link, and it fits the
+64-byte serial transmit buffer, so printing never blocks the loop.
 
 In the project, the Arduino is connected by USB to the Raspberry Pi, where the
 MADS `arduino.plugin` reads these lines and publishes them on the topic
@@ -51,8 +55,9 @@ V_AN = I × 0.05 V/A × 0.494 × 8.5 × √2 / π ≈ 0.0945 V per A RMS
 ### On the Arduino
 1. `analogRead(A0)` returns 0–1023.
 2. Converted to volts with the **3.3 V external reference**: `value / 1024 × 3.3 V`.
-3. `I = V / 0.0945`. There is no offset: 0 V = 0 A.
-4. The values are packed into a JSON document and printed as one line.
+3. `I = V / sensitivity`. There is no offset: 0 V = 0 A. The sketch uses the
+   calibrated `sensitivity = 0.081818` (theory 0.0945).
+4. `millis` and `current` are packed into a JSON document and printed as one line.
 
 ### Limits
 - **Clipping:** OP1B's output saturates at the 3.3 V rail when its peak reaches 3.3 V,
@@ -60,7 +65,8 @@ V_AN = I × 0.05 V/A × 0.494 × 8.5 × √2 / π ≈ 0.0945 V per A RMS
   For the full 20 A range the click would need the 5 V supply (PWR SEL), which
   moves the limit to ~16.8 A.
 - **Response time:** the 1 s RC filter means a change in current takes ~3–5 s
-  to settle; consecutive readings 100 ms apart are not independent.
+  to settle. The signal on AN has a bandwidth of ~0.16 Hz, so at 100 Hz
+  consecutive samples are strongly correlated (oversampled).
 - **Resolution:** 3.3 V / 1024 = 3.2 mV per step ≈ **34 mA**, well below the
   sensor's class-1 accuracy (1% of 20 A = 200 mA).
 
@@ -105,7 +111,7 @@ cable the two currents cancel out and you read 0 A.
   and can damage it.
 - Measure the real voltage of the 3.3V pin with a multimeter and put it in
   `voltageRef`.
-- `sensitivity = 0.0945` is computed from the schematic; component tolerances
+- The theoretical sensitivity 0.0945 is computed from the schematic; component tolerances
   make it a few % off. Check once against a known load or a clamp multimeter.
 - With ArduinoJson **v7**, `StaticJsonDocument<200>` gives a deprecation warning but
   still compiles; to remove it, write `JsonDocument jsonDoc;`.
