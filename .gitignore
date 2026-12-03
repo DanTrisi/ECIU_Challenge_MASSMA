@@ -1,0 +1,12 @@
+# local notes for Claude
+CLAUDE.md
+# Python
+.venv/
+__pycache__/
+# generated / local files
+*.rrd
+*.bag
+build/
+imgui.ini
+# extracted copy of Other/ECIU_Waterjet_Data.zip (the zip is in the repo)
+Other/ECIU_Waterjet_Data/
