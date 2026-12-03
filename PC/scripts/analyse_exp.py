@@ -9,6 +9,8 @@ Steps
        - first / last sample above the high level = first / last high peak
        - start = walk BACK from the first peak until the signal is again within
          --margin A of the base; end = walk FORWARD from the last peak likewise
+       - with --from-start the window starts at the first sample (recording
+         started after the machining had begun, e.g. exp3_1158)
   4. integrate the current with the trapezoidal rule: Q = integral of I dt [A s].
      With a constant voltage V, energy E = V x Q [J] (here only as a
      single-phase estimate, V = --voltage).
@@ -46,7 +48,7 @@ def moving_average(x, n):
     return np.convolve(x, k, "same") / np.convolve(np.ones_like(x), k, "same")
 
 
-def machining_window(x, peak_frac, margin):
+def machining_window(x, peak_frac, margin, from_start=False):
     base = np.median(x)
     high = base + peak_frac * (x.max() - base)
     above = np.flatnonzero(x > high)
@@ -54,7 +56,7 @@ def machining_window(x, peak_frac, margin):
     near_base = np.abs(x - base) <= margin
     before = np.flatnonzero(near_base[:first])
     after = np.flatnonzero(near_base[last:])
-    start = before[-1] if before.size else 0
+    start = 0 if from_start or not before.size else before[-1]
     end = last + after[0] if after.size else len(x) - 1
     return start, end, first, last, base, high
 
@@ -67,6 +69,7 @@ def main():
     ap.add_argument("--smooth", type=float, default=1.0, help="moving-average window [s]")
     ap.add_argument("--peak-frac", type=float, default=0.5, help="high level = base + frac x (max - base)")
     ap.add_argument("--margin", type=float, default=0.1, help="'back to base' tolerance [A]")
+    ap.add_argument("--from-start", action="store_true", help="window starts at the first sample")
     ap.add_argument("--voltage", type=float, default=230.0, help="constant voltage for E = V x Q [V]")
     ap.add_argument("--out", default="", help="prefix of the saved figures (e.g. ..\\Presentation\\assets\\exp2)")
     ap.add_argument("--no-show", action="store_true")
@@ -78,7 +81,7 @@ def main():
     s1, s2 = moving_average(i1, n), moving_average(i2, n)
     tot = s1 + s2
 
-    start, end, first, last, base, high = machining_window(tot, args.peak_frac, args.margin)
+    start, end, first, last, base, high = machining_window(tot, args.peak_frac, args.margin, args.from_start)
     ts, te = t[start], t[end]
 
     q1 = cumulative_trapezoid(s1, t, initial=0)
@@ -132,18 +135,22 @@ def main():
     fig.tight_layout()
     figs.append(("window", fig))
 
-    # 3. integral
+    # 3. integral, only over the machining window (Q = 0 at the window start)
+    w = slice(start, end + 1)
+    tw = t[w]
+    qw1 = q1[w] - q1[start]
+    qw2 = q2[w] - q2[start]
+    qmach = qw1 + 2 * qw2  # L3 + L1 + L2, with the assumption I_L2 = I_L1
     fig, ax = plt.subplots(figsize=(12, 4.8))
-    ax.axvspan(ts, te, **span)
-    for q, name, c in ((q1, "current1", "tab:blue"), (q2, "current2", "tab:orange"), (qt, "total", "k")):
-        ax.plot(t, q, lw=1.5, color=c, label=f"{name}: window {seg(q, start, end):.0f} A s")
-    ax.set(xlabel="time [s]", ylabel="Q = ∫ I dt [A s]",
-           title=f"integral of the current (E = V · Q, e.g. {args.voltage:g} V → "
-                 f"{args.voltage * seg(qt, start, end) / 3600:.1f} Wh in the window)")
+    for q, name, c in ((qw1, "current1 (L3)", "tab:blue"), (qw2, "current2 (L1)", "tab:orange"),
+                       (qmach, "machine: L3 + L1 + L2 (L2 = L1)", "k")):
+        ax.plot(tw, q, lw=1.5, color=c, label=f"{name}: {q[-1]:.0f} A s")
+    ax.set(xlabel="time [s]", ylabel="Q = ∫ I dt [A s]", xlim=(ts, te),
+           title=f"integral of the current over the machining window only ({ts:.1f} → {te:.1f} s)")
     ax.grid(alpha=0.3)
     ax.legend(loc="upper left")
     ax2 = ax.secondary_yaxis("right", functions=(lambda q: q * args.voltage / 3600, lambda e: e * 3600 / args.voltage))
-    ax2.set_ylabel(f"energy at {args.voltage:g} V [Wh]")
+    ax2.set_ylabel(f"S = {args.voltage:g} V · Q [VAh]")
     fig.tight_layout()
     figs.append(("integral", fig))
 
