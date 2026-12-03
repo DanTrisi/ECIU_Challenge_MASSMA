@@ -1,4 +1,4 @@
-# RASP – Raspberry Pi side of the ECIU current-monitoring network
+# Raspberry – Raspberry Pi side of the ECIU current-monitoring network
 
 The Raspberry Pi (`mads-pi-gr3`, user `group4`, MADS **v3.0.0**, Linux aarch64)
 runs:
@@ -9,7 +9,7 @@ runs:
 | **arduino** source | `mads source arduino.plugin` | reads the JSON lines of the Arduino on USB and publishes them on topic `ac_current` |
 
 The PC connects to the broker over the Ethernet cable and runs the Rerun sink
-(see the `PC` repository).
+(see the `PC` folder).
 
 ```
 Arduino ──USB──► Raspberry Pi                      ──Ethernet──► PC

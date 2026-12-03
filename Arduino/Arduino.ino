@@ -1,6 +1,6 @@
 /*
   SCT013_ACCurrent
-  Reads the current from a YHDC SCT013-020 (20A/1V) sensor through the
+  Reads the current from YHDC SCT013-030 (30A/1V) sensors through the
   analog output (AN) of the AC Current click on A0 and sends each
   measurement over the serial port as a JSON line, at 100 Hz:
 
@@ -33,7 +33,8 @@
 
 #include <ArduinoJson.h>
 
-const int sensorPin = A0;              // Analog pin connected to the AN pin of the AC Current click
+const int sensorPin0 = A0; 
+const int sensorPin1 = A1;             // Analog pin connected to the AN pin of the AC Current click
 const float voltageRef = 3.3;          // Reference voltage (3.3V on AREF; measure it and put the real value)
 const int resolution = 1024;           // ADC resolution
 const float sensitivity = 0.04651;    // AN volts per amp (calibrated value)
@@ -42,7 +43,7 @@ const unsigned long periodUs = 10000;  // [microsecons]; sampling period: 10 ms 
 void setup()
 {
   analogReference(EXTERNAL); // Use the 3.3V on AREF: must run before any analogRead()
-  analogRead(sensorPin);     // Discard the first reading after changing the reference
+  analogRead(sensorPin0);     // Discard the first reading after changing the reference
   Serial.begin(115200); // Initialize serial communication (same baudrate as MADS arduino.plugin)
 }
 
@@ -51,15 +52,20 @@ void loop()
   unsigned long start = micros();                                 // Start of this loop
 
   unsigned long t = millis();                                     // Time of this sample [ms]
-  int sensorValue = analogRead(sensorPin);                        // Read the raw value
-  float voltage = (sensorValue / (float)resolution) * voltageRef; // Convert to voltage
-  float current = voltage / sensitivity;                          // Current in Amperes (no offset: 0 V = 0 A)
+  int sensorValue1 = analogRead(sensorPin0);                        // Read the raw value
+  int sensorValue2 = analogRead(sensorPin1);
+  float voltage1 = (sensorValue1 / (float)resolution) * voltageRef; // Convert to voltage
+  float voltage2 = (sensorValue2 / (float)resolution) * voltageRef;
+  float current1 = voltage1 / sensitivity;                          // Current in Amperes (no offset: 0 V = 0 A)
+  float current2 = voltage2 / sensitivity;
 
   // Create the JSON object: only time and current
   StaticJsonDocument<64> jsonDoc;
   jsonDoc["millis"] = t;          // not "timestamp": that key is reserved for the MADS timestamp
-  jsonDoc["current"] = serialized(String(current, 3)); // 3 decimals = 1 mA, keeps the line short
-  jsonDoc["voltage"] = serialized(String(voltage, 6));
+  jsonDoc["current1"] = serialized(String(current1, 3)); // 3 decimals = 1 mA, keeps the line short
+  jsonDoc["voltage1"] = serialized(String(voltage1, 3));
+  jsonDoc["current2"] = serialized(String(current2, 3)); // 3 decimals = 1 mA, keeps the line short
+  jsonDoc["voltage2"] = serialized(String(voltage2, 3));
 
   // Serialize straight to the serial port, one line per sample
   serializeJson(jsonDoc, Serial);

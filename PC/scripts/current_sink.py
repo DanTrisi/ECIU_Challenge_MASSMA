@@ -1,7 +1,13 @@
-"""SINK: live plot of the AC current in Rerun.
+"""SINK agent: live plot of the AC current in Rerun.
 
-Run (from the PC folder, the one that contains .venv and scripts/):
-    mads python -n current_sink -m current_sink -s tcp://192.168.1.123:9092
+Standalone MADS agent written with the Python wrapper `mads_agent.py` that
+ships with MADS (it loads the MADS core library, so it always matches the
+installed MADS version). Run it with the Python of the PC venv, which holds
+rerun-sdk:
+
+    .venv\\Scripts\\python.exe scripts\\current_sink.py -s tcp://192.168.1.123:9092
+
+Stop with Ctrl-C.
 
 One time-series plot, moving window of `plot_window` seconds:
   /current/measured     current of each message [A RMS]          (topic ac_current)
@@ -13,28 +19,26 @@ i.e. the Raspberry Pi clock), not the Arduino `millis`.
 
 Section [current_sink] in the BROKER's mads.ini (on the Raspberry Pi):
   sub_topic   = ["ac_current"]
-  rerun_venv  = ".venv"   venv holding rerun-sdk (same version as the viewer),
-                          relative to the cwd
   plot_window = 60        width of the time window shown in the plot [s]
   mean_window = 10        width of the moving average [s]
   output      = ""        "" -> spawn the viewer; "file.rrd" -> save to file instead
-
-Why rerun_venv instead of the agent's own `venv` key: `mads python` adds a venv
-at the END of sys.path, so packages of its own interpreter win over the venv
-ones. Here the venv's site-packages (and the folders its .pth files add, e.g.
-site-packages\\rerun_sdk) go FIRST, before importing rerun.
-Do not call rr.flush() here: inside `mads python` it hangs.
 """
 
+import argparse
+import os
+import subprocess
 import sys
 import time
 from collections import deque
 from datetime import datetime
 from pathlib import Path
 
-mads.agent_type = "sink"
+import rerun as rr
+import rerun.blueprint as rrb
 
-rr = None  # rerun module, imported in setup() after fixing sys.path
+# mads_agent.py lives in $(mads -p)/python
+sys.path.append(os.path.join(subprocess.check_output(["mads", "-p"], text=True).strip(), "python"))
+from mads_agent import Agent, EventType, MessageType, mads_version  # noqa: E402
 
 # RGB colours accepted by Rerun
 BLUE, ORANGE, GREEN = [30, 110, 255], [255, 140, 0], [0, 170, 0]
@@ -47,30 +51,7 @@ SERIES = {
 }
 
 
-def _import_rerun(venv):
-    """Import rerun from `venv`, putting its site-packages first in sys.path."""
-    import site
-
-    root = Path(venv).resolve()
-    candidates = [root / "Lib" / "site-packages"]  # Windows layout
-    candidates += sorted(root.glob("lib/python3*/site-packages"))  # Linux/macOS
-    site_dir = next((c for c in candidates if c.is_dir()), None)
-    if site_dir is None:
-        raise FileNotFoundError(f"rerun_venv: no site-packages in {root} (cwd {Path.cwd()})")
-    # addsitedir also runs the .pth files; then move what it added to the FRONT
-    before = list(sys.path)
-    site.addsitedir(str(site_dir))
-    added = [p for p in sys.path if p not in before]
-    sys.path[:] = added + before
-    import rerun
-
-    exe = root / ("Scripts/rerun.exe" if sys.platform == "win32" else "bin/rerun")
-    return rerun, exe
-
-
-def _blueprint(plot_window, mean_window):
-    import rerun.blueprint as rrb
-
+def blueprint(plot_window, mean_window):
     moving = rrb.TimeRange(
         start=rrb.TimeRangeBoundary.cursor_relative(seconds=-plot_window),
         end=rrb.TimeRangeBoundary.cursor_relative(seconds=0.0),
@@ -85,7 +66,7 @@ def _blueprint(plot_window, mean_window):
     return rrb.Blueprint(plot, collapse_panels=True)
 
 
-def _message_time(d):
+def message_time(d):
     """MADS timestamp of the message in seconds since the epoch.
 
     MADS writes it as {"$date": "2026-12-01T10:51:52.634+0100"}. Falls back to
@@ -101,70 +82,94 @@ def _message_time(d):
         return time.time()
 
 
-# MADS function called once, after mads.params is filled
-def setup():
-    global rr
-    p = mads.params
-    rr, viewer = _import_rerun(p.get("rerun_venv", ".venv"))
+class CurrentPlot:
+    """Running statistics of the current and logging to Rerun."""
 
-    s = mads.state
-    s["mean_window"] = float(p.get("mean_window", 10))
-    s["window"] = deque()  # (time [s], current [A]) inside the moving window
-    s["window_sum"] = 0.0
-    s["n"] = 0  # messages since start
-    s["sum"] = 0.0  # sum of the currents since start
-    blueprint = _blueprint(float(p.get("plot_window", 60)), s["mean_window"])
+    def __init__(self, mean_window):
+        self.mean_window = mean_window
+        self.window = deque()  # (time [s], current [A]) inside the moving window
+        self.window_sum = 0.0
+        self.n = 0  # messages since start
+        self.sum = 0.0  # sum of the currents since start
+        self.last_status = time.monotonic()
+        self.n_status = 0
 
+    def add(self, d):
+        try:
+            current = float(d["current"])
+        except (KeyError, TypeError, ValueError):
+            return  # message without a numeric "current" field
+        t = message_time(d)
+        # mean since start
+        self.n += 1
+        self.sum += current
+        # moving mean over the last mean_window seconds (by message time)
+        self.window.append((t, current))
+        self.window_sum += current
+        while self.window and t - self.window[0][0] > self.mean_window:
+            self.window_sum -= self.window.popleft()[1]
+
+        rr.set_time("time", timestamp=t)
+        rr.log("/current/measured", rr.Scalars(current))
+        rr.log("/current/moving_mean", rr.Scalars(self.window_sum / len(self.window)))
+        rr.log("/current/mean", rr.Scalars(self.sum / self.n))
+
+        now = time.monotonic()
+        if now - self.last_status >= 10:  # status line every 10 s, with the received rate
+            rate = (self.n - self.n_status) / (now - self.last_status)
+            print(f"[current_sink] {self.n} messages, {rate:.1f} Hz, last {current:.3f} A, "
+                  f"mean {self.sum / self.n:.3f} A", flush=True)
+            self.last_status, self.n_status = now, self.n
+
+
+def main():
+    ap = argparse.ArgumentParser(description="MADS sink: AC current in Rerun")
+    ap.add_argument("-n", "--name", default="current_sink", help="agent name = mads.ini section")
+    ap.add_argument("-s", "--settings", default="tcp://localhost:9092", help="broker settings URI")
+    args = ap.parse_args()
+
+    agent = Agent(args.name, args.settings)
+    agent.set_settings_timeout(5000)
+    if agent.init() != 0:
+        sys.exit(f"[current_sink] init failed: {agent.last_error()}")
+    settings = agent.settings()
+    p = settings.get(args.name, settings)  # own section (whole file or section only)
+
+    plot = CurrentPlot(float(p.get("mean_window", 10)))
+    bp = blueprint(float(p.get("plot_window", 60)), plot.mean_window)
     rr.init("ECIU current sink")
     output = p.get("output", "")
     if output:
-        rr.save(output, default_blueprint=blueprint)
+        rr.save(output, default_blueprint=bp)
     else:
-        exe = str(viewer) if viewer.is_file() else None  # else `rerun` on PATH
-        rr.spawn(executable_path=exe, default_blueprint=blueprint)
-        # the viewer remembers the last layout per application id and prefers
-        # it to default_blueprint: force ours to be the active one
-        rr.send_blueprint(blueprint, make_active=True, make_default=True)
-    # names and colours of the plotted series, once
+        exe = Path(sys.prefix) / ("Scripts/rerun.exe" if os.name == "nt" else "bin/rerun")
+        rr.spawn(executable_path=str(exe) if exe.is_file() else None, default_blueprint=bp)
+        # the viewer remembers the last layout per application id: force ours
+        rr.send_blueprint(bp, make_active=True, make_default=True)
     for path, (name, color, width) in SERIES.items():
         rr.log(path, rr.SeriesLines(names=name, colors=color, widths=width), static=True)
-    print(
-        f"[current_sink] rerun-sdk {rr.__version__}, Python {sys.version.split()[0]}, "
-        f"{'saving to ' + output if output else 'viewer spawned'}",
-        flush=True,
-    )
 
+    if agent.connect() != 0:
+        sys.exit(f"[current_sink] connect failed: {agent.last_error()}")
+    agent.register_event(EventType.STARTUP)
+    agent.set_receive_timeout(500)  # ms, so that Ctrl-C is seen promptly
+    print(f"[current_sink] MADS {mads_version()}, rerun-sdk {rr.__version__}, "
+          f"subscribed to {agent.sub_topics()}, "
+          f"{'saving to ' + output if output else 'viewer spawned'}", flush=True)
 
-# MADS function called for every message received on sub_topic
-def deal_with_data():
-    if rr is None:
-        return
-    d = mads.data
     try:
-        current = float(d["current"])
-    except (KeyError, TypeError, ValueError):
-        return  # message without a numeric "current" field
-    t = _message_time(d)
+        while agent.running:
+            if agent.receive() == MessageType.JSON:
+                topic, data = agent.last_message()
+                if topic != "control":
+                    plot.add(data)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        agent.register_event(EventType.SHUTDOWN)
+        agent.disconnect()
+        print(f"[current_sink] stopped after {plot.n} messages", flush=True)
 
-    s = mads.state
-    # mean since start
-    s["n"] += 1
-    s["sum"] += current
-    # moving mean over the last mean_window seconds (by message time)
-    win = s["window"]
-    win.append((t, current))
-    s["window_sum"] += current
-    while win and t - win[0][0] > s["mean_window"]:
-        s["window_sum"] -= win.popleft()[1]
 
-    rr.set_time("time", timestamp=t)
-    rr.log("/current/measured", rr.Scalars(current))
-    rr.log("/current/moving_mean", rr.Scalars(s["window_sum"] / len(win)))
-    rr.log("/current/mean", rr.Scalars(s["sum"] / s["n"]))
-
-    if s["n"] % 600 == 0:  # status line about once a minute at 10 Hz (no rr.flush(): it hangs)
-        print(
-            f"[current_sink] {s['n']} messages, last {current:.2f} A, "
-            f"mean {s['sum'] / s['n']:.2f} A",
-            flush=True,
-        )
+if __name__ == "__main__":
+    main()
