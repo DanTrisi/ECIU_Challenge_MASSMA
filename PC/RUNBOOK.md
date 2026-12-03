@@ -46,12 +46,7 @@ mads dashboard -s tcp://192.168.1.123:9092
 
 Close VS Code first (it can hold port 9092).
 
-**PC – all in one window** (folder `PC`, uses `director.toml`)
-```powershell
-mads director
-```
-
-**Or by hand, one terminal each:**
+One terminal each:
 
 **PC – terminal 1: broker** (folder `Raspberry`)
 ```powershell
